@@ -1,0 +1,71 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Ekstrak file ZIP
+        run: |
+          mkdir -p extracted
+          found=0
+          while IFS= read -r z; do
+            echo "Mengekstrak: $z"
+            unzip -q -o "$z" -d "extracted/$(basename "$z" .zip)"
+            found=1
+          done < <(find . -type f -iname '*.zip' -not -path './extracted/*' -not -path './.git/*')
+          echo "ZIP ditemukan: $found"
+
+      - name: Cari folder proyek Gradle
+        run: |
+          settings=$(find . \( -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -not -path './.git/*' -printf '%d %p\n' | sort -n | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$settings" ]; then
+            echo "settings.gradle tidak ditemukan. Pastikan ZIP berisi proyek Android."
+            exit 1
+          fi
+          dir=$(dirname "$settings")
+          echo "Folder proyek: $dir"
+          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Build APK debug
+        run: |
+          cd "$PROJECT_DIR"
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "Memakai gradlew dari proyek"
+            chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            echo "gradlew tidak ada, memakai Gradle dari runner"
+            gradle assembleDebug --stacktrace
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VirtualAndro-debug
+          path: "**/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
+          
