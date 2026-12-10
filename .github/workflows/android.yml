@@ -20,8 +20,16 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Siapkan Android SDK (bawaan runner)
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          echo "sdkmanager: $SDKM"
+          if [ -n "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -29,6 +37,7 @@ jobs:
           gradle-version: "8.9"
 
       - name: Ekstrak file ZIP
+        shell: bash
         run: |
           mkdir -p extracted
           found=0
@@ -40,6 +49,7 @@ jobs:
           echo "ZIP ditemukan: $found"
 
       - name: Cari folder proyek Gradle
+        shell: bash
         run: |
           settings=$(find . \( -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -not -path './.git/*' -printf '%d %p\n' | sort -n | head -n 1 | cut -d' ' -f2-)
           if [ -z "$settings" ]; then
@@ -51,16 +61,32 @@ jobs:
           echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Build APK debug
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             echo "Memakai gradlew dari proyek"
             chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
+            ./gradlew assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
           else
             echo "gradlew tidak ada, memakai Gradle dari runner"
-            gradle assembleDebug --stacktrace
+            gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
           fi
+
+      - name: Ringkasan error (jika gagal)
+        if: failure()
+        shell: bash
+        run: |
+          echo "===== RINGKASAN ERROR ====="
+          grep -E "^e: |error:|What went wrong|Could not|FAILED" -A4 build.log 2>/dev/null | head -n 60 || true
+
+      - name: Upload log (jika gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
